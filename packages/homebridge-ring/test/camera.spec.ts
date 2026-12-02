@@ -8,6 +8,7 @@ import {
   mockRingCamera,
   expectSet,
 } from './harness.ts'
+import type { RingPlatformConfig } from '../config.ts'
 
 describe('Camera', () => {
   it('light + siren Ring ↔ Homebridge without exercising RTP', async () => {
@@ -120,5 +121,91 @@ describe('Camera', () => {
 
     expect(await light.handleGetRequest()).toBe(true)
     expect(device.requestUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for the event snapshot before sending motion by default', async () => {
+    const device = mockRingCamera(),
+      { platformAccessory, accessory } = initAccessory(
+        Camera,
+        device,
+        'Garage Cam',
+        'camera-5',
+      ),
+      motion = getCharacteristic(
+        platformAccessory,
+        hap.Service.MotionSensor,
+        hap.Characteristic.MotionDetected,
+      )
+    let finishSnapshot = () => {}
+    const loadSnapshot = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSnapshot = resolve
+        }),
+    )
+    ;(accessory as any).cameraSource.loadSnapshot = loadSnapshot
+
+    device.onMotionDetected.next(true)
+    await vi.waitFor(() => expect(loadSnapshot).toHaveBeenCalledTimes(1))
+    expect(motion.value).toBe(false)
+
+    finishSnapshot()
+    await vi.waitFor(() => expect(motion.value).toBe(true))
+  })
+
+  it('sends motion without loading a snapshot when sendCameraEventsWithoutSnapshot is set', async () => {
+    const device = mockRingCamera(),
+      { platformAccessory, accessory } = initAccessory(
+        Camera,
+        device,
+        'Garage Cam',
+        'camera-6',
+        { sendCameraEventsWithoutSnapshot: true } as RingPlatformConfig,
+      ),
+      motion = getCharacteristic(
+        platformAccessory,
+        hap.Service.MotionSensor,
+        hap.Characteristic.MotionDetected,
+      ),
+      // never resolves, so the event can only arrive if the snapshot is skipped
+      loadSnapshot = vi.fn(() => new Promise<void>(() => {}))
+    ;(accessory as any).cameraSource.loadSnapshot = loadSnapshot
+
+    device.onMotionDetected.next(true)
+    await vi.waitFor(() => expect(motion.value).toBe(true))
+    expect(loadSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('sends doorbell presses without loading a snapshot when sendCameraEventsWithoutSnapshot is set', async () => {
+    const device = { ...mockRingCamera(), isDoorbot: true },
+      { platformAccessory, accessory } = initAccessory(
+        Camera,
+        device,
+        'Front Door',
+        'camera-7',
+        {
+          sendCameraEventsWithoutSnapshot: true,
+          hideDoorbellSwitch: true,
+        } as RingPlatformConfig,
+      ),
+      doorbellEvent = getCharacteristic(
+        platformAccessory,
+        hap.Service.Doorbell,
+        hap.Characteristic.ProgrammableSwitchEvent,
+      ),
+      loadSnapshot = vi.fn(() => new Promise<void>(() => {})),
+      onChange = vi.fn()
+    ;(accessory as any).cameraSource.loadSnapshot = loadSnapshot
+    doorbellEvent.on('change', onChange)
+
+    device.onDoorbellPressed.next(null)
+    await vi.waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          newValue: hap.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS,
+        }),
+      ),
+    )
+    expect(loadSnapshot).not.toHaveBeenCalled()
   })
 })

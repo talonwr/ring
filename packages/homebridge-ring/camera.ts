@@ -219,6 +219,12 @@ export class Camera extends BaseDataAccessory<RingCamera> {
     eventDescription: string,
     characteristicValue: T,
   ) {
+    if (this.config.sendCameraEventsWithoutSnapshot) {
+      // User prefers faster notifications over a fresh snapshot in them
+      logInfo(this.device.name + ' ' + eventDescription)
+      return characteristicValue
+    }
+
     let imageUuid = this.device.latestNotificationSnapshotUuid
 
     /**
