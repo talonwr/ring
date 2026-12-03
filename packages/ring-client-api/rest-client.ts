@@ -503,11 +503,23 @@ export class RingRestClient {
     await this.authPromise
   }
 
+  private sessionRefreshTimeout?: ReturnType<typeof setTimeout>
   private refreshSession() {
-    this.sessionPromise = this.getSession()
+    const sessionPromise = this.getSession()
+    this.sessionPromise = sessionPromise
 
-    this.sessionPromise
+    // A new session replaces any refresh scheduled for the previous one.
+    // Otherwise every recreated session would add its own 12 hour refresh cycle
+    clearTimeout(this.sessionRefreshTimeout)
+    this.sessionRefreshTimeout = undefined
+
+    sessionPromise
       .finally(() => {
+        if (this.sessionPromise !== sessionPromise) {
+          // a newer session was requested and schedules its own refresh
+          return
+        }
+
         // Refresh the session every 12 hours
         // This is needed to keep the session alive for users outside the US, due to Data Residency laws
         // We believe Ring is clearing the session info after ~24 hours, which breaks Push Notifications
@@ -517,6 +529,7 @@ export class RingRestClient {
           },
           12 * 60 * 60 * 1000,
         ) // 12 hours
+        this.sessionRefreshTimeout = timeout
         this.timeouts.push(timeout)
       })
       .catch((e) => logError(e))

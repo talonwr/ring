@@ -444,4 +444,53 @@ describe('fetch', () => {
 
     expect(response).toEqual([])
   })
+
+  it('should keep a single 12 hour session refresh after the session is recreated', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    // Keep auth valid however many times the token is refreshed
+    server.use(
+      http.post('https://oauth.ring.com/oauth/token', () =>
+        HttpResponse.json({
+          access_token: accessToken,
+          expires_in: 3600,
+          refresh_token: refreshToken,
+          scope: 'client',
+          token_type: 'Bearer',
+        }),
+      ),
+    )
+
+    try {
+      client = new RingRestClient({
+        refreshToken,
+      })
+      const advanceToNextSessionRefresh = async () => {
+          await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1000)
+          await (client as any).sessionPromise
+        },
+        request = () =>
+          client.request({
+            url: 'https://api.ring.com/clients_api/some_endpoint',
+          })
+
+      // No session yet, so the first request creates one
+      await request()
+      expect(sessionCreatedCount).toBe(1)
+
+      // Ring drops the session, so the next request creates another one
+      sessionCreatedCount = 0
+      await request()
+      expect(sessionCreatedCount).toBe(1)
+
+      // Only one refresh is scheduled, not one per session created
+      await advanceToNextSessionRefresh()
+      expect(sessionCreatedCount).toBe(2)
+
+      await advanceToNextSessionRefresh()
+      expect(sessionCreatedCount).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
